@@ -2,20 +2,13 @@ import SwiftUI
 import Combine
 import CoreMediaIO
 import CoreAudio
-import ServiceManagement
 import AVFoundation
+import ServiceManagement
 
-enum DeviceState {
-    case idle
-    case micActive
-    case camActive
-}
 class Monitor: ObservableObject {
-    @Published var state: DeviceState = .idle
-    @Published var cameraCount: Int = 0
-    @Published var micCount: Int = 0
+    @Published var micOn: Bool = false
+    @Published var camOn: Bool = false
     private var timer: Timer?
-
     init() {
         AVCaptureDevice.requestAccess(for: .video) { _ in }
         timer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
@@ -24,18 +17,8 @@ class Monitor: ObservableObject {
     }
 
     func check() {
-        let cams = cameraIDs()
-        let mics = inputDeviceIDs()
-        cameraCount = cams.count
-        micCount = mics.count
-
-        if mics.contains(where: { isAudioRunning($0) }) {
-            state = .micActive
-        } else if cams.contains(where: { isCamRunning($0) }) {
-            state = .camActive
-        } else {
-            state = .idle
-        }
+        camOn = cameraIDs().contains(where: { isCamRunning($0) })
+        micOn = inputDeviceIDs().contains(where: { isAudioRunning($0) })
     }
 
     // ---------- 카메라 (CoreMediaIO) ----------
@@ -64,8 +47,8 @@ class Monitor: ObservableObject {
         CMIOObjectGetPropertyData(id, &addr, 0, nil, UInt32(MemoryLayout<UInt32>.size), &used, &running)
         return running != 0
     }
+
     // ---------- 마이크 (CoreAudio) ----------
-    // 입력 채널이 있는(=마이크 역할) 오디오 장치만 추림
     private func inputDeviceIDs() -> [AudioObjectID] {
         var addr = AudioObjectPropertyAddress(
             mSelector: kAudioHardwarePropertyDevices,
@@ -116,17 +99,25 @@ struct MicGuardApp: App {
     @State private var loginOn: Bool = (SMAppService.mainApp.status == .enabled)
     var body: some Scene {
         MenuBarExtra {
-            Text(statusText(monitor.state))
-            Text("마이크: \(monitor.micCount) / 카메라: \(monitor.cameraCount)")
+            Text("카메라  " + (monitor.camOn ? "🔴 사용 중" : "🟢 꺼짐"))
+            Text("마이크  " + (monitor.micOn ? "🔴 사용 중" : "🟢 꺼짐"))
+            Divider()
             Button(loginOn ? "로그인 시 자동 실행: 켜짐 ✅" : "로그인 시 자동 실행: 꺼짐") {
                 toggleLogin()
             }
             Divider()
             Button("종료") { NSApplication.shared.terminate(nil) }
         } label: {
-            Image(systemName: iconName(monitor.state))
+            Image(systemName: iconName)
         }
     }
+    // 아이콘: 카메라 > 마이크 > 안전 순으로 표시 (카메라가 안 묻히게)
+    var iconName: String {
+        if monitor.camOn { return "video.fill" }
+        if monitor.micOn { return "mic.fill" }
+        return "checkmark.circle.fill"
+    }
+
     func toggleLogin() {
         do {
             if SMAppService.mainApp.status == .enabled {
@@ -139,21 +130,4 @@ struct MicGuardApp: App {
         }
         loginOn = (SMAppService.mainApp.status == .enabled)
     }
-
-    func iconName(_ s: DeviceState) -> String {
-        switch s {
-        case .idle:      return "checkmark.circle.fill"
-        case .micActive: return "mic.fill"
-        case .camActive: return "video.fill"
-        }
-    }
-
-    func statusText(_ s: DeviceState) -> String {
-        switch s {
-        case .idle:      return "🟢 안전"
-        case .micActive: return "🔴 마이크 사용중"
-        case .camActive: return "🔴 카메라 사용중"
-        }
-    }
 }
-
