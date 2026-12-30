@@ -138,6 +138,17 @@ struct DeviceStateTests {
         #expect(monitor.camera == .inUse)
     }
 
+    @Test("Monitor가 해제되면 타이머도 멈춘다")
+    func timerStopsOnRelease() throws {
+        var monitor: Monitor? = Monitor(reader: reader)
+        weak let released = monitor
+        let timer = try #require(monitor?.timer)
+        #expect(timer.isValid)
+        monitor = nil
+        #expect(released == nil)
+        #expect(!timer.isValid)
+    }
+
     @Test("이 맥의 실제 장치를 읽어도 오류가 없다")
     func systemReader() throws {
         let system = SystemDeviceReader()

@@ -6,7 +6,7 @@ class Monitor: ObservableObject {
     @Published private(set) var mic: DeviceState = .checking
     @Published private(set) var camera: DeviceState = .checking
     private let reader: DeviceReader
-    private var timer: Timer?
+    private(set) var timer: Timer?
 
     init(reader: DeviceReader = SystemDeviceReader()) {
         self.reader = reader
@@ -20,6 +20,10 @@ class Monitor: ObservableObject {
         // 기본 모드의 타이머는 메뉴가 열려 있는 동안 멈춘다.
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
+    }
+
+    deinit {
+        timer?.invalidate()
     }
 
     func check() {
