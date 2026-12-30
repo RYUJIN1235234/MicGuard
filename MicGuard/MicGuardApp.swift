@@ -6,89 +6,109 @@ import AVFoundation
 import ServiceManagement
 
 class Monitor: ObservableObject {
-    @Published var micOn: Bool = false
-    @Published var camOn: Bool = false
+    @Published private(set) var mic: DeviceState = .checking
+    @Published private(set) var camera: DeviceState = .checking
     private var timer: Timer?
     init() {
-        AVCaptureDevice.requestAccess(for: .video) { _ in }
+        check()
+        AVCaptureDevice.requestAccess(for: .video) { @Sendable [weak self] _ in
+            DispatchQueue.main.async { self?.check() }
+        }
         timer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
             self?.check()
         }
     }
 
     func check() {
-        camOn = cameraIDs().contains(where: { isCamRunning($0) })
-        micOn = inputDeviceIDs().contains(where: { isAudioRunning($0) })
+        camera = StatusRules.camera(
+            StatusRules.evaluate(ids: cameraIDs, isRunning: isCamRunning),
+            permission: AVCaptureDevice.authorizationStatus(for: .video))
+        mic = StatusRules.evaluate(ids: audioDeviceIDs) { id in
+            try hasInput(id) ? try isAudioRunning(id) : nil
+        }
+    }
+
+    private func require(_ status: OSStatus, _ action: String) throws {
+        guard status == noErr else { throw ReadFailure(action: action, status: status) }
     }
 
     // ---------- 카메라 (CoreMediaIO) ----------
-    private func cameraIDs() -> [CMIOObjectID] {
+    private func cameraIDs() throws -> [CMIOObjectID] {
         var addr = CMIOObjectPropertyAddress(
             mSelector: CMIOObjectPropertySelector(kCMIOHardwarePropertyDevices),
             mScope: CMIOObjectPropertyScope(kCMIOObjectPropertyScopeGlobal),
             mElement: CMIOObjectPropertyElement(kCMIOObjectPropertyElementMain))
         var size: UInt32 = 0
-        CMIOObjectGetPropertyDataSize(CMIOObjectID(kCMIOObjectSystemObject), &addr, 0, nil, &size)
+        try require(CMIOObjectGetPropertyDataSize(CMIOObjectID(kCMIOObjectSystemObject), &addr, 0, nil, &size),
+                    "카메라 목록 읽기")
         let count = Int(size) / MemoryLayout<CMIOObjectID>.size
         guard count > 0 else { return [] }
         var ids = [CMIOObjectID](repeating: 0, count: count)
         var used: UInt32 = 0
-        CMIOObjectGetPropertyData(CMIOObjectID(kCMIOObjectSystemObject), &addr, 0, nil, size, &used, &ids)
-        return ids
+        try require(CMIOObjectGetPropertyData(CMIOObjectID(kCMIOObjectSystemObject), &addr, 0, nil, size, &used, &ids),
+                    "카메라 목록 읽기")
+        // 크기를 물은 뒤 장치가 빠졌을 수 있으므로 실제로 채워진 만큼만 쓴다.
+        return Array(ids.prefix(Int(used) / MemoryLayout<CMIOObjectID>.size))
     }
 
-    private func isCamRunning(_ id: CMIOObjectID) -> Bool {
+    private func isCamRunning(_ id: CMIOObjectID) throws -> Bool {
         var addr = CMIOObjectPropertyAddress(
             mSelector: CMIOObjectPropertySelector(kCMIODevicePropertyDeviceIsRunningSomewhere),
             mScope: CMIOObjectPropertyScope(kCMIOObjectPropertyScopeWildcard),
             mElement: CMIOObjectPropertyElement(kCMIOObjectPropertyElementWildcard))
         var running: UInt32 = 0
         var used: UInt32 = 0
-        CMIOObjectGetPropertyData(id, &addr, 0, nil, UInt32(MemoryLayout<UInt32>.size), &used, &running)
+        try require(CMIOObjectGetPropertyData(id, &addr, 0, nil, UInt32(MemoryLayout<UInt32>.size), &used, &running),
+                    "카메라 상태 읽기")
         return running != 0
     }
 
     // ---------- 마이크 (CoreAudio) ----------
-    private func inputDeviceIDs() -> [AudioObjectID] {
+    private func audioDeviceIDs() throws -> [AudioObjectID] {
         var addr = AudioObjectPropertyAddress(
             mSelector: kAudioHardwarePropertyDevices,
             mScope: kAudioObjectPropertyScopeGlobal,
             mElement: kAudioObjectPropertyElementMain)
         var size: UInt32 = 0
-        AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size)
+        try require(AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size),
+                    "오디오 장치 목록 읽기")
         let count = Int(size) / MemoryLayout<AudioObjectID>.size
         guard count > 0 else { return [] }
         var ids = [AudioObjectID](repeating: 0, count: count)
-        AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size, &ids)
-        return ids.filter { hasInput($0) }
+        try require(AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size, &ids),
+                    "오디오 장치 목록 읽기")
+        return Array(ids.prefix(Int(size) / MemoryLayout<AudioObjectID>.size))
     }
 
-    private func hasInput(_ id: AudioObjectID) -> Bool {
+    private func hasInput(_ id: AudioObjectID) throws -> Bool {
         var addr = AudioObjectPropertyAddress(
             mSelector: kAudioDevicePropertyStreamConfiguration,
             mScope: kAudioObjectPropertyScopeInput,
             mElement: kAudioObjectPropertyElementMain)
         var size: UInt32 = 0
-        AudioObjectGetPropertyDataSize(id, &addr, 0, nil, &size)
+        try require(AudioObjectGetPropertyDataSize(id, &addr, 0, nil, &size),
+                    "마이크 여부 확인")
         guard size > 0 else { return false }
         let data = UnsafeMutableRawPointer.allocate(byteCount: Int(size),
                         alignment: MemoryLayout<AudioBufferList>.alignment)
         defer { data.deallocate() }
-        AudioObjectGetPropertyData(id, &addr, 0, nil, &size, data)
+        try require(AudioObjectGetPropertyData(id, &addr, 0, nil, &size, data),
+                    "마이크 여부 확인")
         let abl = UnsafeMutableAudioBufferListPointer(data.assumingMemoryBound(to: AudioBufferList.self))
         var channels = 0
         for buf in abl { channels += Int(buf.mNumberChannels) }
         return channels > 0
     }
 
-    private func isAudioRunning(_ id: AudioObjectID) -> Bool {
+    private func isAudioRunning(_ id: AudioObjectID) throws -> Bool {
         var addr = AudioObjectPropertyAddress(
             mSelector: kAudioDevicePropertyDeviceIsRunningSomewhere,
             mScope: kAudioObjectPropertyScopeGlobal,
             mElement: kAudioObjectPropertyElementMain)
         var running: UInt32 = 0
         var size = UInt32(MemoryLayout<UInt32>.size)
-        AudioObjectGetPropertyData(id, &addr, 0, nil, &size, &running)
+        try require(AudioObjectGetPropertyData(id, &addr, 0, nil, &size, &running),
+                    "마이크 상태 읽기")
         return running != 0
     }
 }
@@ -99,8 +119,8 @@ struct MicGuardApp: App {
     @State private var loginOn: Bool = (SMAppService.mainApp.status == .enabled)
     var body: some Scene {
         MenuBarExtra {
-            Text("카메라  " + (monitor.camOn ? "🔴 사용 중" : "🟢 꺼짐"))
-            Text("마이크  " + (monitor.micOn ? "🔴 사용 중" : "🟢 꺼짐"))
+            Text(monitor.camera.menuText("카메라"))
+            Text(monitor.mic.menuText("마이크"))
             Divider()
             Button(loginOn ? "로그인 시 자동 실행: 켜짐 ✅" : "로그인 시 자동 실행: 꺼짐") {
                 toggleLogin()
@@ -108,14 +128,8 @@ struct MicGuardApp: App {
             Divider()
             Button("종료") { NSApplication.shared.terminate(nil) }
         } label: {
-            Image(systemName: iconName)
+            Image(systemName: StatusRules.iconName(camera: monitor.camera, mic: monitor.mic))
         }
-    }
-    // 아이콘: 카메라 > 마이크 > 안전 순으로 표시 (카메라가 안 묻히게)
-    var iconName: String {
-        if monitor.camOn { return "video.fill" }
-        if monitor.micOn { return "mic.fill" }
-        return "checkmark.circle.fill"
     }
 
     func toggleLogin() {
