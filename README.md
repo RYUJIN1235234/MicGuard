@@ -84,4 +84,4 @@
    
 ## 라이선스
 
-MIT
+[MIT](LICENSE) © 2026 RYUJIN1235234
