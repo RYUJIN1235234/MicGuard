@@ -88,10 +88,20 @@ struct SystemDeviceReader: DeviceReader {
         defer { data.deallocate() }
         try require(AudioObjectGetPropertyData(id, &addr, 0, nil, &size, data),
                     "마이크 여부 확인")
+        return try Self.hasChannels(in: data, size: Int(size))
+    }
+
+    /// 크기를 물은 뒤 구성이 바뀌었을 수 있으므로 실제로 채워진 `size`바이트 안에서만 읽는다.
+    /// 비었으면 입력이 없는 것이고, 내용이 잘렸으면 추측하지 않고 확인 실패로 처리한다.
+    static func hasChannels(in data: UnsafeMutableRawPointer, size: Int) throws -> Bool {
+        guard size > 0 else { return false }
+        let truncated = ReadFailure(action: "마이크 여부 확인", status: kAudioHardwareBadPropertySizeError)
+        guard size >= MemoryLayout<UInt32>.size else { throw truncated }
+        let count = Int(data.load(as: UInt32.self))
+        guard count > 0 else { return false }
+        guard size >= AudioBufferList.sizeInBytes(maximumBuffers: count) else { throw truncated }
         let abl = UnsafeMutableAudioBufferListPointer(data.assumingMemoryBound(to: AudioBufferList.self))
-        var channels = 0
-        for buf in abl { channels += Int(buf.mNumberChannels) }
-        return channels > 0
+        return abl.contains { $0.mNumberChannels > 0 }
     }
 
     func isAudioRunning(_ id: AudioObjectID) throws -> Bool {

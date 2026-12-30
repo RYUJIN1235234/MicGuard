@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import CoreAudio
 import Testing
 @testable import MicGuard
 
@@ -147,6 +148,23 @@ struct DeviceStateTests {
         monitor = nil
         #expect(released == nil)
         #expect(!timer.isValid)
+    }
+
+    @Test("입력 구성이 읽는 사이에 줄어들면 채워진 만큼만 믿는다")
+    func inputConfigurationSize() throws {
+        let list = AudioBufferList.allocate(maximumBuffers: 2)
+        defer { free(list.unsafeMutablePointer) }
+        list[0] = AudioBuffer(mNumberChannels: 0, mDataByteSize: 0, mData: nil)
+        list[1] = AudioBuffer(mNumberChannels: 1, mDataByteSize: 0, mData: nil)
+        let data = UnsafeMutableRawPointer(list.unsafeMutablePointer)
+        let full = AudioBufferList.sizeInBytes(maximumBuffers: 2)
+        #expect(try SystemDeviceReader.hasChannels(in: data, size: full))
+        #expect(try !SystemDeviceReader.hasChannels(in: data, size: 0))
+        for size in [2, 4, full - 1] {
+            #expect(throws: ReadFailure.self) { try SystemDeviceReader.hasChannels(in: data, size: size) }
+        }
+        list.count = 0
+        #expect(try !SystemDeviceReader.hasChannels(in: data, size: 4))
     }
 
     @Test("이 맥의 실제 장치를 읽어도 오류가 없다")
