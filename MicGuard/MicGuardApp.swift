@@ -14,18 +14,24 @@ class Monitor: ObservableObject {
         reader.requestCameraPermission { [weak self] in
             DispatchQueue.main.async { self?.check() }
         }
-        timer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
             self?.check()
         }
+        // 기본 모드의 타이머는 메뉴가 열려 있는 동안 멈춘다.
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
     }
 
     func check() {
-        camera = StatusRules.camera(
+        let newCamera = StatusRules.camera(
             StatusRules.evaluate(ids: reader.cameraIDs, isRunning: reader.isCameraRunning),
             permission: reader.cameraPermission)
-        mic = StatusRules.evaluate(ids: reader.audioDeviceIDs) { id in
+        let newMic = StatusRules.evaluate(ids: reader.audioDeviceIDs) { id in
             try reader.hasInput(id) ? try reader.isAudioRunning(id) : nil
         }
+        // 바뀌었을 때만 화면을 갱신한다.
+        if newCamera != camera { camera = newCamera }
+        if newMic != mic { mic = newMic }
     }
 }
 

@@ -1,3 +1,4 @@
+import AppKit
 import AVFoundation
 import Testing
 @testable import MicGuard
@@ -121,6 +122,20 @@ struct DeviceStateTests {
         #expect(StatusRules.iconName(camera: .off, mic: unread) == warning)
         #expect(StatusRules.iconName(camera: .checking, mic: .off) == "ellipsis.circle")
         #expect(StatusRules.iconName(camera: .off, mic: .checking) == "ellipsis.circle")
+    }
+
+    @Test("MG-S2: 메뉴가 열려 있는 동안에도 상태가 바뀐다")
+    func updatesWhileMenuIsOpen() {
+        _ = NSApplication.shared // 메뉴 추적 모드를 공통 모드에 등록한다
+        reader.cameras = [1: .success(false)]
+        let monitor = Monitor(reader: reader)
+        reader.cameras = [1: .success(true)]
+        let deadline = Date().addingTimeInterval(3)
+        while monitor.camera != .inUse, Date() < deadline {
+            RunLoop.main.run(mode: .eventTracking, before: Date().addingTimeInterval(0.1))
+            Thread.sleep(forTimeInterval: 0.01) // 이 모드에 타이머가 없으면 run이 곧바로 돌아온다
+        }
+        #expect(monitor.camera == .inUse)
     }
 
     @Test("이 맥의 실제 장치를 읽어도 오류가 없다")
