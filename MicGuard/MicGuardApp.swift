@@ -32,32 +32,27 @@ class Monitor: ObservableObject {
 @main
 struct MicGuardApp: App {
     @StateObject private var monitor = Monitor()
-    @State private var loginOn: Bool = (SMAppService.mainApp.status == .enabled)
+    @StateObject private var login = LoginItem()
+
     var body: some Scene {
         MenuBarExtra {
             Text(monitor.camera.menuText("카메라"))
             Text(monitor.mic.menuText("마이크"))
             Divider()
-            Button(loginOn ? "로그인 시 자동 실행: 켜짐 ✅" : "로그인 시 자동 실행: 꺼짐") {
-                toggleLogin()
+            Button(login.title) { login.toggle() }
+            if login.status == .requiresApproval {
+                Button("시스템 설정에서 자동 실행 승인하기…") {
+                    SMAppService.openSystemSettingsLoginItems()
+                }
             }
+            if let problem = login.problem { Text("⚠️ " + problem) }
             Divider()
             Button("종료") { NSApplication.shared.terminate(nil) }
         } label: {
             Image(systemName: StatusRules.iconName(camera: monitor.camera, mic: monitor.mic))
+                .onReceive(NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification)) { _ in
+                    login.refresh()
+                }
         }
-    }
-
-    func toggleLogin() {
-        do {
-            if SMAppService.mainApp.status == .enabled {
-                try SMAppService.mainApp.unregister()
-            } else {
-                try SMAppService.mainApp.register()
-            }
-        } catch {
-            print("자동 실행 설정 오류: \(error)")
-        }
-        loginOn = (SMAppService.mainApp.status == .enabled)
     }
 }
